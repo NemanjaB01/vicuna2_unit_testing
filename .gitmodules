@@ -10,8 +10,8 @@
 	url = https://github.com/ParkerJones567/fpu_ss.git
 [submodule "rtl/cv32e40x"]
 	path = rtl/cv32e40x
-	url = https://github.com/ParkerJones567/cv32e40x_f_zhf.git
-	branch = f_zhf_fixes
+	url = https://github.com/NemanjaB01/cv32e40x_f_zhf.git
+	branch = cmo-support
 [submodule "rtl/cv32a60x"]
 	path = rtl/cv32a60x
 	url = https://github.com/ParkerJones567/cva6.git
