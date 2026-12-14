@@ -118,7 +118,7 @@ int main(int argc, char **argv)
     for (int queue_pos = 0; queue_pos < mem_latency; queue_pos++)
     {
         mem_idata_queue[queue_pos] = (unsigned char *)malloc(sizeof(unsigned char) * 32 / 8);
-        mem_imeta_queue[queue_pos] = (bool *)malloc(sizeof(bool) * 2);
+        mem_imeta_queue[queue_pos] = (bool *)malloc(sizeof(bool) * 3);
     }
 
     Vvproc_top *top = new Vvproc_top;
@@ -227,6 +227,7 @@ int main(int argc, char **argv)
     for (int i = 0; i < mem_latency; i++)
     {
         mem_rvalid_queue[i] = 0;
+        mem_ivalid_queue[i] = 0;
     }
     top->mem_rvalid_i = 0;
     top->mem_irvalid_i = 0;
@@ -276,6 +277,19 @@ int main(int argc, char **argv)
     {
         vmem_busy[i] = false;
     }
+
+    //////////////////////////
+    // Cache model for CMO requests
+    //////////////////////////
+    const char *cmo_names[] = {"prefetch.r", "prefetch.w", "cbo.clean", "cbo.flush", "cbo.inval", "cbo.zero"};
+    const char *cmo_log_path = getenv("CMO_LOG"); // file with all requests, offsets relative to vdata_start
+    int cmo_latency = getenv("CMO_LATENCY") ? atoi(getenv("CMO_LATENCY")) : 1; // cycles until the response
+    int cmo_stall = getenv("CMO_STALL") ? atoi(getenv("CMO_STALL")) : 0;       // cycles until a request is accepted
+    FILE *cmo_log = cmo_log_path ? fopen(cmo_log_path, "w") : NULL;
+    int cmo_wait = 0, cmo_rsp = 0, cmo_op = 0;
+    uint32_t cmo_addr = 0;
+    top->cache_req_ready_i = 0;
+    top->cache_rsp_valid_i = 0;
 
     //////////////////////////
     // Program Execution - Infinite loop with defined exit conditions
@@ -341,14 +355,11 @@ int main(int argc, char **argv)
             for (int j = 0; j < mem_w / 8; j++)
             {
                 mem_rdata_queue[i][j] = mem_rdata_queue[i - 1][j];
-                vec_mem_rdata_queue[i][j] = vec_mem_rdata_queue[i - 1][j];
             }
             mem_rvalid_queue[i] = mem_rvalid_queue[i - 1];
-            vec_mem_rvalid_queue[i] = vec_mem_rvalid_queue[i - 1];
             for (int j = 0; j < 3; j++)
             {
                 mem_meta_queue[i][j] = mem_meta_queue[i - 1][j];
-                vec_mem_meta_queue[i][j] = vec_mem_meta_queue[i - 1][j];
             }
         }
 
@@ -379,6 +390,28 @@ int main(int argc, char **argv)
             vec_mem_meta_queue[p][0][0] = false;
             vec_mem_meta_queue[p][0][1] = false;
             vec_mem_meta_queue[p][0][2] = false;
+        }
+
+        top->cache_rsp_valid_i = (cmo_rsp == 1);
+        if (cmo_rsp == 1 && cmo_op == 5)
+        {
+            memset(mem + (cmo_addr & ~63u), 0, 64);
+        }
+        if (cmo_rsp > 0)
+        {
+            cmo_rsp--;
+        }
+        top->cache_req_ready_i = top->cache_req_valid_o && (cmo_wait >= cmo_stall);
+        cmo_wait = (top->cache_req_valid_o && !top->cache_req_ready_i) ? cmo_wait + 1 : 0;
+        if (top->cache_req_ready_i)
+        {
+            cmo_op = top->cache_req_op_o;
+            cmo_addr = top->cache_req_addr_o;
+            cmo_rsp = (cmo_op >= 2) ? cmo_latency : 0;
+            if (cmo_log)
+            {
+                fprintf(cmo_log, "%s %d\n", cmo_names[cmo_op], (int)(cmo_addr - dump_start));
+            }
         }
 
         top->mem_gnt_i = !dmem_busy & top->mem_req_o;
@@ -554,6 +587,10 @@ int main(int argc, char **argv)
     }
 
     dump_mem_region(dump_start, dump_end, mem, dump_path);
+    if (cmo_log)
+    {
+        fclose(cmo_log);
+    }
 
     if (tfp != NULL)
     {

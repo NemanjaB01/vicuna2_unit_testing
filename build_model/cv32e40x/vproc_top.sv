@@ -65,6 +65,15 @@ module vproc_top import vproc_pkg::*, obi_pkg::*; #(
 
     input logic                vec_mem_wvalid_i[MEM_PORTS-1:0], //UNUSED
 
+    //////////////////////////////////////////
+    //Cache management requests
+    //////////////////////////////////////////
+    output logic               cache_req_valid_o,
+    output logic [2:0]         cache_req_op_o,
+    output logic [31:0]        cache_req_addr_o,
+    input  logic               cache_req_ready_i,
+    input  logic               cache_rsp_valid_i,
+
     output logic               data_read_o,
 
     output logic [31:0]        pend_vreg_wr_map_o,
@@ -241,38 +250,124 @@ module vproc_top import vproc_pkg::*, obi_pkg::*; #(
         .pend_vreg_wr_map_o ( pend_vreg_wr_map_o )
     );
 
-    /////
-    //CONNECTING VPROC_XIF to HOST_XIF.
-    /////
+    ///////////////////////////////////////////////////////////////////////////
+    // CMO COPROCESSOR AND XIF MUX
 
-    assign vcore_xif.issue_valid         = host_xif.issue_valid;
-    assign host_xif.issue_ready          = vcore_xif.issue_ready;
+    logic        cmo_issue_ready, cmo_accept, cmo_writeback, cmo_dualwrite, cmo_loadstore, cmo_exc;
+    logic [2:0]  cmo_dualread;
+    logic        cmo_commit_valid;
+    logic        cmo_result_valid, cmo_result_ready;
+    logic [X_ID_WIDTH-1:0] cmo_result_id;
+    logic [31:0] cmo_result_data;
+    logic [4:0]  cmo_result_rd;
+    logic        cmo_result_we, cmo_result_exc, cmo_result_err, cmo_result_dbg;
+    logic [5:0]  cmo_result_exccode;
+    logic        issue_sel_cmo, result_sel_cmo;
+
+    // Vicuna reports a store as done before its last writes have left. A cbo.*
+    // (MISC-MEM opcode) must wait for them, a prefetch does not have to.
+    logic        cmo_hold;
+    assign cmo_hold = (host_xif.issue_req.instr[6:0] == 7'h0f) & vect_pending_store;
+
+    cmo_integration_top i_cmo (
+        .clk_i               ( clk_i                          ),
+        .rst_ni              ( rst_ni                         ),
+
+        .issue_valid_i       ( host_xif.issue_valid           ),
+        .issue_instr_i       ( host_xif.issue_req.instr       ),
+        .issue_mode_i        ( host_xif.issue_req.mode        ),
+        .issue_id_i          ( host_xif.issue_req.id          ),
+        .issue_rs1_i         ( host_xif.issue_req.rs[0]       ),
+        .issue_rs1_valid_i   ( host_xif.issue_req.rs_valid[0] & ~cmo_hold ),
+        .issue_ready_o       ( cmo_issue_ready                ),
+        .issue_accept_o      ( cmo_accept                     ),
+        .issue_writeback_o   ( cmo_writeback                  ),
+        .issue_dualwrite_o   ( cmo_dualwrite                  ),
+        .issue_dualread_o    ( cmo_dualread                   ),
+        .issue_loadstore_o   ( cmo_loadstore                  ),
+        .issue_exc_o         ( cmo_exc                        ),
+
+        .commit_valid_i      ( cmo_commit_valid               ),
+        .commit_id_i         ( host_xif.commit.id             ),
+        .commit_kill_i       ( host_xif.commit.commit_kill    ),
+
+        .result_ready_i      ( cmo_result_ready               ),
+        .result_valid_o      ( cmo_result_valid               ),
+        .result_id_o         ( cmo_result_id                  ),
+        .result_data_o       ( cmo_result_data                ),
+        .result_rd_o         ( cmo_result_rd                  ),
+        .result_we_o         ( cmo_result_we                  ),
+        .result_exc_o        ( cmo_result_exc                 ),
+        .result_exccode_o    ( cmo_result_exccode             ),
+        .result_error_o      ( cmo_result_err                 ),
+        .result_dbg_o        ( cmo_result_dbg                 ),
+
+        .cmo_req_id_o        (                                ),
+        .cmo_req_mode_o      (                                ),
+
+        .cache_req_valid_o   ( cache_req_valid_o              ),
+        .cache_req_ready_i   ( cache_req_ready_i              ),
+        .cache_req_addr_o    ( cache_req_addr_o               ),
+        .cache_req_op_o      ( cache_req_op_o                 ),
+        .cache_rsp_valid_i   ( cache_rsp_valid_i              ),
+        .cache_rsp_exc_i     ( 1'b0                           ),
+        .cache_rsp_exccode_i ( '0                             ),
+        .cache_rsp_error_i   ( 1'b0                           )
+    );
+
+    xif_mux #(
+        .ID_W                ( X_ID_WIDTH                     )
+    ) i_xif_mux (
+        .clk_i               ( clk_i                          ),
+        .rst_ni              ( rst_ni                         ),
+
+        .issue_valid_i       ( host_xif.issue_valid           ),
+        .issue_id_i          ( host_xif.issue_req.id          ),
+        .issue_ready_o       ( host_xif.issue_ready           ),
+        .issue_sel_cmo_o     ( issue_sel_cmo                  ),
+        .cmo_issue_ready_i   ( cmo_issue_ready                ),
+        .cmo_issue_accept_i  ( cmo_accept                     ),
+        .vec_issue_valid_o   ( vcore_xif.issue_valid          ),
+        .vec_issue_ready_i   ( vcore_xif.issue_ready          ),
+
+        .commit_valid_i      ( host_xif.commit_valid          ),
+        .commit_id_i         ( host_xif.commit.id             ),
+        .commit_kill_i       ( host_xif.commit.commit_kill    ),
+        .cmo_commit_valid_o  ( cmo_commit_valid               ),
+        .vec_commit_valid_o  ( vcore_xif.commit_valid         ),
+
+        .result_valid_o      ( host_xif.result_valid          ),
+        .result_ready_i      ( host_xif.result_ready          ),
+        .result_sel_cmo_o    ( result_sel_cmo                 ),
+        .cmo_result_valid_i  ( cmo_result_valid               ),
+        .cmo_result_ready_o  ( cmo_result_ready               ),
+        .vec_result_valid_i  ( vcore_xif.result_valid         ),
+        .vec_result_ready_o  ( vcore_xif.result_ready         )
+    );
+
     assign vcore_xif.issue_req.instr     = host_xif.issue_req.instr;
-    assign vcore_xif.issue_req.mode      = host_xif.issue_req.mode; 
+    assign vcore_xif.issue_req.mode      = host_xif.issue_req.mode;
     assign vcore_xif.issue_req.id        = host_xif.issue_req.id;
     assign vcore_xif.issue_req.rs        = host_xif.issue_req.rs;
     assign vcore_xif.issue_req.rs_valid  = host_xif.issue_req.rs_valid;
-    assign host_xif.issue_resp.accept    = vcore_xif.issue_resp.accept;
-    assign host_xif.issue_resp.writeback = vcore_xif.issue_resp.writeback;
-    assign host_xif.issue_resp.dualwrite = vcore_xif.issue_resp.dualwrite;
-    assign host_xif.issue_resp.dualread  = vcore_xif.issue_resp.dualread;
-    assign host_xif.issue_resp.loadstore = vcore_xif.issue_resp.loadstore;
-    assign host_xif.issue_resp.exc       = vcore_xif.issue_resp.exc;
+    assign vcore_xif.commit.id           = host_xif.commit.id;
+    assign vcore_xif.commit.commit_kill  = host_xif.commit.commit_kill;
 
-    assign vcore_xif.commit_valid       = host_xif.commit_valid;
-    assign vcore_xif.commit.id          = host_xif.commit.id;
-    assign vcore_xif.commit.commit_kill = host_xif.commit.commit_kill;
+    assign host_xif.issue_resp.accept    = issue_sel_cmo ? cmo_accept    : vcore_xif.issue_resp.accept;
+    assign host_xif.issue_resp.writeback = issue_sel_cmo ? cmo_writeback : vcore_xif.issue_resp.writeback;
+    assign host_xif.issue_resp.dualwrite = issue_sel_cmo ? cmo_dualwrite : vcore_xif.issue_resp.dualwrite;
+    assign host_xif.issue_resp.dualread  = issue_sel_cmo ? cmo_dualread  : vcore_xif.issue_resp.dualread;
+    assign host_xif.issue_resp.loadstore = issue_sel_cmo ? cmo_loadstore : vcore_xif.issue_resp.loadstore;
+    assign host_xif.issue_resp.exc       = issue_sel_cmo ? cmo_exc       : vcore_xif.issue_resp.exc;
 
-    assign host_xif.result_valid   = vcore_xif.result_valid;
-    assign vcore_xif.result_ready  = host_xif.result_ready;
-    assign host_xif.result.id      = vcore_xif.result.id;
-    assign host_xif.result.data    = vcore_xif.result.data;
-    assign host_xif.result.rd      = vcore_xif.result.rd;
-    assign host_xif.result.we      = vcore_xif.result.we;
-    assign host_xif.result.exc     = vcore_xif.result.exc;
-    assign host_xif.result.exccode = vcore_xif.result.exccode;
-    assign host_xif.result.err     = vcore_xif.result.err;
-    assign host_xif.result.dbg     = vcore_xif.result.dbg;
+    assign host_xif.result.id      = result_sel_cmo ? cmo_result_id      : vcore_xif.result.id;
+    assign host_xif.result.data    = result_sel_cmo ? cmo_result_data    : vcore_xif.result.data;
+    assign host_xif.result.rd      = result_sel_cmo ? cmo_result_rd      : vcore_xif.result.rd;
+    assign host_xif.result.we      = result_sel_cmo ? cmo_result_we      : vcore_xif.result.we;
+    assign host_xif.result.exc     = result_sel_cmo ? cmo_result_exc     : vcore_xif.result.exc;
+    assign host_xif.result.exccode = result_sel_cmo ? cmo_result_exccode : vcore_xif.result.exccode;
+    assign host_xif.result.err     = result_sel_cmo ? cmo_result_err     : vcore_xif.result.err;
+    assign host_xif.result.dbg     = result_sel_cmo ? cmo_result_dbg     : vcore_xif.result.dbg;
 
     ///////////
     //Connect Vector OBI bus to vproc_top ports

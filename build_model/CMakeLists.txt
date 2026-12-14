@@ -225,6 +225,14 @@ set(CV32E40X_SOURCE ${DESIGN_RTL_DIR_CV32E40X}/include/cv32e40x_pkg.sv
                     ${DESIGN_RTL_DIR_CV32E40X}/cv32e40x_write_buffer.sv
                     )
                
+#####################################
+#Path to the CMO coprocessor sources
+set(CMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../rtl/cmo_coprocessor)
+set(CMO_SOURCE ${CMO_DIR}/rtl/cmo_core.sv
+               ${CMO_DIR}/rtl/cmo_xif_wrapper.sv
+               ${CMO_DIR}/tb/integration/cmo_integration_top.sv
+               ${CMAKE_CURRENT_SOURCE_DIR}/cv32e40x/xif_mux.sv)
+
 #CV32E40X Include Dirs
 set(CV32E40X_INCLUDE ${DESIGN_RTL_DIR_CV32E40X}                                         
                     ${DESIGN_RTL_DIR_CV32E40X}/include
@@ -436,7 +444,7 @@ target_sources(verilated_model PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/${SCALAR_CORE}/verilator_main.cpp)
 
 if ( ${SCALAR_CORE} STREQUAL "cv32e40x" )
-    verilate(verilated_model SOURCES  ${DESIGN_SRC_OBI} ${CV32E40X_SOURCE} ${VICUNA_FPU_SRCS} ${VICUNA_SRCS} ${FPU_SS_SOURCE} ${CMAKE_CURRENT_SOURCE_DIR}/${SCALAR_CORE}/vproc_top.sv
+    verilate(verilated_model SOURCES  ${DESIGN_SRC_OBI} ${CV32E40X_SOURCE} ${VICUNA_FPU_SRCS} ${VICUNA_SRCS} ${FPU_SS_SOURCE} ${CMO_SOURCE} ${CMAKE_CURRENT_SOURCE_DIR}/${SCALAR_CORE}/vproc_top.sv
                 INCLUDE_DIRS  ${INCLUDE_OBI} ${CV32E40X_INCLUDE} ${VICUNA_FPU_INCS} ${VICUNA_INCS} ${FPU_SS_INCLUDE} ${CMAKE_CURRENT_SOURCE_DIR}
                 TOP_MODULE vproc_top 
                 PREFIX Vvproc_top

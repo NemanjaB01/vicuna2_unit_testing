@@ -140,10 +140,6 @@ void update_mem_load(Vvproc_top *top, uint32_t address, bool req_valid, bool req
  */
 void update_mem_write(Vvproc_top *top, uint32_t address, bool req_valid, bool req_src, uint32_t mem_w, uint32_t mem_lat, uint32_t mem_size, unsigned char *model_data_o, unsigned char *model_be_o, bool *mem_w_valid_i, bool *queue_valid, bool **queue_meta, unsigned char *mem)
 {
-    for (int i = mem_lat - 1; i > 0; i--)
-    {
-        queue_valid[i] = queue_valid[i - 1];
-    }
     uint32_t address_mask = address & 0x7FFFFFFF;
     if (req_valid)
     {
